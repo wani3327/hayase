@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db
+*.csv
+*.tsv
+*.xlsx
+!examples/synthetic.csv
+.env*
+.venv/
+data/
+gagyebu_export*
+*.log
+.DS_Store
+.pytest_cache/
+.ruff_cache/
