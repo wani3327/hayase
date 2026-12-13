@@ -28,8 +28,13 @@ async def local_only(request: Request, call_next):
     if request.method == "POST" and request.headers.get("X-Hayase") != "1":
         return Response(status_code=403)
     result = await call_next(request)
-    result.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-                           "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"})
+    result.headers.update(
+        {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+        }
+    )
     return result
 
 
@@ -45,7 +50,10 @@ def malformed(_, exc):
 
 @app.exception_handler(store.Conflict)
 def changed(_, exc):
-    return JSONResponse({"detail": "다른 창에서 가계부를 변경했습니다. 새로고침 후 다시 시도하세요."}, status_code=409)
+    return JSONResponse(
+        {"detail": "다른 창에서 가계부를 변경했습니다. 새로고침 후 다시 시도하세요."},
+        status_code=409,
+    )
 
 
 class Upload(BaseModel):
@@ -69,9 +77,11 @@ class Answer(BaseModel):
 
 def fresh_rows(rows, incoming):
     ids = {r.id for r in rows}
+
     # Markdown has no time/payment method. Match by multiplicity against that baseline.
     def coarse(r):
         return r.date, r.description, r.amount_krw
+
     baseline = Counter(coarse(r) for r in rows if r.id.startswith("h"))
     result = []
     for r in incoming:
@@ -89,11 +99,19 @@ def snapshot(rev, rows, notice=""):
     for r in rows:
         if r.confirmed and r.group_id:
             groups[r.group_id] -= r.amount_krw
-    return dict(revision=rev, notice=notice,
-                categories=category_map(rows), columns=files.COLUMNS,
-                has_key=bool(os.getenv("DEEPSEEK_API_KEY")), model=classify.MODEL,
-                rows=[vars(r) | dict(confirmed=r.confirmed, counted_month=r.counted_month,
-                                     net=groups.get(r.group_id)) for r in rows])
+    return dict(
+        revision=rev,
+        notice=notice,
+        categories=category_map(rows),
+        columns=files.COLUMNS,
+        has_key=bool(os.getenv("DEEPSEEK_API_KEY")),
+        model=classify.MODEL,
+        rows=[
+            vars(r)
+            | dict(confirmed=r.confirmed, counted_month=r.counted_month, net=groups.get(r.group_id))
+            for r in rows
+        ],
+    )
 
 
 @app.get("/api/{book}")
@@ -138,7 +156,7 @@ def import_file(upload: Upload):
             classify.local(new)
         rows.extend(new)
         reconcile(rows, new)
-        notice = f"새 거래 {len(new)}건 · 중복 {len(incoming)-len(new)}건"
+        notice = f"새 거래 {len(new)}건 · 중복 {len(incoming) - len(new)}건"
         if failed:
             notice += f" · AI 요청 실패 {failed}건은 직접 확인해 주세요."
     return snapshot(store.save("personal", rev, rows), rows, notice)
@@ -179,10 +197,16 @@ def export(book: Book, format: Literal["csv", "json"]):
     if not rows or any(not r.confirmed for r in rows):
         raise ValueError("확인할 거래를 모두 처리한 뒤 내보내세요.")
     rows.sort(key=lambda r: (r.date, r.time))
-    payload = (files.export_csv(rows) if format == "csv" else
-               json.dumps(files.export_legacy(rows), ensure_ascii=False, indent=2).encode())
-    return Response(payload, media_type="text/csv" if format == "csv" else "application/json",
-                    headers={"Content-Disposition": f'attachment; filename="hayase-{book}.{format}"'})
+    payload = (
+        files.export_csv(rows)
+        if format == "csv"
+        else json.dumps(files.export_legacy(rows), ensure_ascii=False, indent=2).encode()
+    )
+    return Response(
+        payload,
+        media_type="text/csv" if format == "csv" else "application/json",
+        headers={"Content-Disposition": f'attachment; filename="hayase-{book}.{format}"'},
+    )
 
 
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")

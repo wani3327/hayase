@@ -1,4 +1,5 @@
 """Batch classifications. No ledger mutations, IDs, amounts or links from the model."""
+
 import json
 import os
 import re
@@ -35,28 +36,49 @@ class Prediction(BaseModel):
     question: str = Field(max_length=200)
 
 
-def mask(text):
+def mask(text, *, person=False):
     text = re.sub(r"[\w.+-]+@[\w.-]+", "[이메일]", text)
     text = re.sub(r"(?:\d[.\s-]?){6,}", "[번호]", text)
-    if PERSON.fullmatch(text.strip()) and not re.search(
-            r"식당|커피|카페|마트|서점|급여|월급|환불|환급|정산|취소|버스|편의점|택시|병원", text):
+    if (
+        person
+        and PERSON.fullmatch(text.strip())
+        and not re.search(
+            r"식당|커피|카페|마트|서점|급여|월급|환불|환급|정산|취소|버스|편의점|택시|병원", text
+        )
+    ):
         return "[개인명 추정]"
     return text[:64]
 
 
 def request_body(batch):
-    records = [dict(id=i, amount=r.amount_krw, type=mask(r.raw_type),
-                    major=mask(r.major), minor=mask(r.minor), store=mask(r.description))
-               for i, r in enumerate(batch)]
+    records = [
+        dict(
+            id=i,
+            amount=r.amount_krw,
+            type=mask(r.raw_type),
+            major=mask(r.major),
+            minor=mask(r.minor),
+            store=mask(r.description, person=True),
+        )
+        for i, r in enumerate(batch)
+    ]
     content = json.dumps({"categories": list(BUDGET), "rows": records}, ensure_ascii=False)
-    return {"model": MODEL, "thinking": {"type": "disabled"}, "temperature": 0,
-            "response_format": {"type": "json_object"}, "max_tokens": 4096,
-            "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": content}]}
+    return {
+        "model": MODEL,
+        "thinking": {"type": "disabled"},
+        "temperature": 0,
+        "response_format": {"type": "json_object"},
+        "max_tokens": 4096,
+        "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": content}],
+    }
 
 
 def uncertain(r):
-    return ("어떤 지출인가요? 자산 이동이라면 제외를 선택하세요." if r.amount_krw < 0
-            else "어떤 입금인가요? 수입, 환불·정산, 제외 중 골라 주세요.")
+    return (
+        "어떤 지출인가요? 자산 이동이라면 제외를 선택하세요."
+        if r.amount_krw < 0
+        else "어떤 입금인가요? 수입, 환불·정산, 제외 중 골라 주세요."
+    )
 
 
 def apply_batch(batch, results):
@@ -78,11 +100,26 @@ def apply_batch(batch, results):
         if p.question.strip() or p.confidence < 0.9:
             r.question = p.question.strip() or uncertain(r)
         # Avoid silently treating transfers and repayments as ordinary salary.
-        if (r.description in GENERIC or
-                (mask(r.description) == "[개인명 추정]" and not REFUND_WORDS.search(r.description))
-                or (r.amount_krw > 0 and p.type != REFUND and
-                    (REFUND_WORDS.search(r.description + r.raw_type + r.memo) or
-                     not re.search("급여|월급|이자|배당", r.description + r.minor + r.major)))):
+        if (
+            r.description in GENERIC
+            or (
+                r.raw_type in ("이체", "송금")
+                and p.type == EXCLUDED
+                and not re.search("내계좌|내 계좌|카드대금|카드 대금", r.description + r.minor)
+            )
+            or (
+                mask(r.description, person=True) == "[개인명 추정]"
+                and not REFUND_WORDS.search(r.description)
+            )
+            or (
+                r.amount_krw > 0
+                and p.type != REFUND
+                and (
+                    REFUND_WORDS.search(r.description + r.raw_type + r.memo)
+                    or not re.search("급여|월급|이자|배당", r.description + r.minor + r.major)
+                )
+            )
+        ):
             r.question = r.question or uncertain(r)
 
 
@@ -92,10 +129,14 @@ def deepseek(rows, client):
         raise ValueError("서버에서 DEEPSEEK_API_KEY를 설정한 뒤 다시 실행하세요.")
     failures = 0
     for start in range(0, len(rows), BATCH):
-        batch = rows[start:start + BATCH]
+        batch = rows[start : start + BATCH]
         try:
-            response = client.post(URL, headers={"Authorization": "Bearer " + key},
-                                   json=request_body(batch), timeout=60)
+            response = client.post(
+                URL,
+                headers={"Authorization": "Bearer " + key},
+                json=request_body(batch),
+                timeout=60,
+            )
             response.raise_for_status()
             choice = response.json()["choices"][0]
             if choice["finish_reason"] != "stop":
@@ -135,9 +176,11 @@ def local(rows):
                 ("카페|커피|간식|베이커리", "카페·간식"),
                 ("식비|식당|음식|외식|국수|고깃집", "식비"),
                 ("시외|버스|기차|교통|택시", "교통"),
-                ("서점|도서", "도서"), ("영화|시네마", "영화"),
+                ("서점|도서", "도서"),
+                ("영화|시네마", "영화"),
                 ("라이브 공연|공연티켓", "라이브 공연"),
-                ("게임", "게임"), ("클라우드", "IT·클라우드"),
+                ("게임", "게임"),
+                ("클라우드", "IT·클라우드"),
             ]:
                 if re.search(key, text, re.I):
                     r.category = cat
@@ -146,4 +189,3 @@ def local(rows):
                 r.question = uncertain(r)
         if r.type and not r.question:
             r.reason = "원본 분류와 거래 내용에 따른 로컬 규칙"
-

@@ -1,4 +1,5 @@
 """Link credits to charges. A group has an effective date, never a shared category."""
+
 import re
 from collections import defaultdict
 from datetime import date
@@ -22,22 +23,31 @@ def candidates(rows, credit, *, all_dates=False):
             totals[row.group_id] -= row.amount_krw
     options = []
     name = merchant(credit.description)
-    cashback = re.search("환급|캐시백|캐쉬백|페이백", credit.description + credit.raw_type + credit.memo)
+    cashback = re.search(
+        "환급|캐시백|캐쉬백|페이백", credit.description + credit.raw_type + credit.memo
+    )
     split = re.search("정산|더치|나눠", credit.description + credit.memo)
     for charge in rows:
         if charge.type != EXPENSE or not charge.confirmed:
             continue
         days = (credit.day - charge.day).days
-        if not all_dates and not 0 <= days <= 60:
+        # Same-day later charges can be selected manually, never auto-linked.
+        in_order = 0 <= days <= 60 and not (
+            days == 0 and charge.time and credit.time and charge.time > credit.time
+        )
+        if not all_dates and not in_order:
             continue
         original, value = -charge.amount_krw, credit.amount_krw
         remaining = totals[charge.group_id] if charge.group_id else original
         if value > remaining:
             continue
         store_hint = re.search("서점|식당|카페|마트|버스|영화", name)
-        same = (len(name) >= 2 and name == merchant(charge.description)
-                and charge.description not in GENERIC
-                and (not PERSON.fullmatch(name) or bool(store_hint)))
+        same = (
+            len(name) >= 2
+            and name == merchant(charge.description)
+            and charge.description not in GENERIC
+            and (not PERSON.fullmatch(name) or bool(store_hint))
+        )
         full = value == original
         common = charge.category == credit.category
         rate = None
@@ -48,7 +58,13 @@ def candidates(rows, credit, *, all_dates=False):
             elif re.search("시외|고속버스", charge.description):
                 rates = [20]
             rate = next((p for p in rates if original * p == value * 100), None)
-        window = 3 if charge.category in ("식비", "카페·간식", "교통") else 60 if charge.category.startswith("여행") else 30
+        window = (
+            3
+            if charge.category in ("식비", "카페·간식", "교통")
+            else 60
+            if charge.category.startswith("여행")
+            else 30
+        )
         if not all_dates and not (full or same or rate or days <= window):
             continue
         fraction = next((n for n in range(2, 9) if value * n == original), None)
@@ -63,12 +79,26 @@ def candidates(rows, credit, *, all_dates=False):
             evidence.append(f"{fraction}인 균등 분할")
         if common:
             evidence.append("같은 분류")
-        evidence.append(f"{days}일 전" if days > 0 else ("같은 날" if days == 0 else f"{-days}일 후"))
-        score = (100 * same + 90 * bool(rate) + 30 * common + 25 * full
-                 + (50 if split else 15) * bool(fraction) - abs(days))
-        options.append(dict(id=charge.id, score=score, remaining=remaining,
-                            strong=bool((same and full or rate) and not split and 0 <= days <= 60),
-                            reason=" · ".join(evidence)))
+        evidence.append(
+            f"{days}일 전" if days > 0 else ("같은 날" if days == 0 else f"{-days}일 후")
+        )
+        score = (
+            100 * same
+            + 90 * bool(rate)
+            + 30 * common
+            + 25 * full
+            + (50 if split else 15) * bool(fraction)
+            - abs(days)
+        )
+        options.append(
+            dict(
+                id=charge.id,
+                score=score,
+                remaining=remaining,
+                strong=bool((same and full or rate) and not split and in_order),
+                reason=" · ".join(evidence),
+            )
+        )
     return sorted(options, key=lambda o: -o["score"])
 
 
@@ -99,8 +129,10 @@ def reconcile(rows, fresh):
                 credit.reason = choice["reason"]
                 continue
         credit.question = credit.question or (
-            "조건이 같은 결제가 여러 건입니다. 어떤 결제와 묶을까요?" if len(matches) > 1
-            else "어떤 결제에서 돌려받았나요? 원결제가 없으면 단독으로 남겨 주세요.")
+            "조건이 같은 결제가 여러 건입니다. 어떤 결제와 묶을까요?"
+            if len(matches) > 1
+            else "어떤 결제에서 돌려받았나요? 원결제가 없으면 단독으로 남겨 주세요."
+        )
 
 
 def decide(rows, row_id, kind, category, link="", event_date=""):
@@ -125,7 +157,8 @@ def decide(rows, row_id, kind, category, link="", event_date=""):
             target = index[link]
             category = category or target.category
     cat = validate_kind(kind, category, row.amount_krw, categories)
-    if row.group_id and row.type == REFUND:
+    same_group = bool(target and row.group_id and target.group_id == row.group_id)
+    if row.group_id and row.type == REFUND and not same_group:
         others = [r for r in rows if r.group_id == row.group_id and r.id != row.id]
         if len(others) == 1:
             others[0].group_id = others[0].group_date = others[0].group_name = ""
@@ -139,4 +172,3 @@ def decide(rows, row_id, kind, category, link="", event_date=""):
     row.custom_budget = categories.get(cat, "")
     if target:
         attach(row, target)
-

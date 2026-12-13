@@ -1,4 +1,5 @@
 """뱅크샐러드 CSV/TSV 읽기 및 가계부 내보내기."""
+
 import csv
 import hashlib
 import io
@@ -9,10 +10,21 @@ from datetime import datetime, date
 
 from .model import BUDGET, Row, REFUND, validate_kind
 
-FIELDS = "date,counted_month,amount_krw,type,category,budget,description,memo,group_name,group_date,group_id".split(",")
-COLUMNS = {"date": "날짜", "time": "시간", "raw_type": "타입", "major": "대분류",
-           "minor": "소분류", "description": "내용", "amount_krw": "금액",
-           "currency": "화폐", "method": "결제수단", "memo": "메모"}
+FIELDS = "date,counted_month,amount_krw,type,category,budget,description,memo,group_name,group_date,group_id".split(
+    ","
+)
+COLUMNS = {
+    "date": "날짜",
+    "time": "시간",
+    "raw_type": "타입",
+    "major": "대분류",
+    "minor": "소분류",
+    "description": "내용",
+    "amount_krw": "금액",
+    "currency": "화폐",
+    "method": "결제수단",
+    "memo": "메모",
+}
 
 
 def decode(raw: bytes):
@@ -69,7 +81,9 @@ def parse_bank(raw, mapping=None, signs="auto"):
             continue
         try:
             if len(cells) != len(header):
-                raise ValueError("열 수가 맞지 않습니다. 금액의 쉼표에 따옴표가 필요할 수 있습니다.")
+                raise ValueError(
+                    "열 수가 맞지 않습니다. 금액의 쉼표에 따옴표가 필요할 수 있습니다."
+                )
             data = dict(zip(header, (s.strip() for s in cells)))
             fields = {k: data.get(columns[k], "") for k in COLUMNS}
             if fields.pop("currency").upper() not in ("", "KRW", "원", "₩", "대한민국 원"):
@@ -88,8 +102,10 @@ def parse_bank(raw, mapping=None, signs="auto"):
     if not rows:
         raise ValueError("거래 행이 없습니다.")
     # Signed exports can contain positive expense reversals. Don't negate them twice.
-    signed = signs == "signed" or (signs == "auto" and any(
-        r["raw_type"] in ("지출", "출금") and r["amount_krw"] < 0 for r in rows))
+    signed = signs == "signed" or (
+        signs == "auto"
+        and any(r["raw_type"] in ("지출", "출금") and r["amount_krw"] < 0 for r in rows)
+    )
     result = []
     for f in rows:
         typ = f["raw_type"]
@@ -118,28 +134,47 @@ def parse_history(raw):
             date.fromisoformat(month + "-01")
             amount = won(data["amount_krw"])
             kind = data["type"]
+            if not data["category"] or None in data or any(v is None for v in data.values()):
+                raise ValueError
             cat = validate_kind(kind, data["category"], amount, [data["category"]])
             if data["group_date"]:
                 date.fromisoformat(data["group_date"])
-            if (bool(data["group_id"]) != bool(data["group_date"])
-                    or (data["group_date"] and data["group_date"][:7] != month)):
+            if bool(data["group_id"]) != bool(data["group_date"]) or (
+                data["group_date"] and data["group_date"][:7] != month
+            ):
                 raise ValueError
             key = identifier([day, data["description"], amount], seen)
-            result.append(Row("h" + key, day, amount, data["description"], data["memo"],
-                              type=kind, category=cat, source="history", custom_budget=data["budget"],
-                              group_id=data["group_id"], group_date=data["group_date"],
-                              group_name=data["group_name"],
-                              link="solo" if kind == REFUND and not data["group_id"] else "",
-                              event_date=month + "-01" if month != day[:7] and not data["group_id"] else ""))
+            result.append(
+                Row(
+                    "h" + key,
+                    day,
+                    amount,
+                    data["description"],
+                    data["memo"],
+                    type=kind,
+                    category=cat,
+                    source="history",
+                    custom_budget=data["budget"],
+                    group_id=data["group_id"],
+                    group_date=data["group_date"],
+                    group_name=data["group_name"],
+                    link="solo" if kind == REFUND and not data["group_id"] else "",
+                    event_date=month + "-01" if month != day[:7] and not data["group_id"] else "",
+                )
+            )
         except (KeyError, ValueError, TypeError, AttributeError):
-            raise ValueError(f"기존 가계부의 {len(result)+1}번째 거래 형식을 확인하세요.") from None
+            raise ValueError(
+                f"기존 가계부의 {len(result) + 1}번째 거래 형식을 확인하세요."
+            ) from None
     if not result:
         raise ValueError("기존 가계부 내역이 비어 있습니다.")
     return result
 
 
 def safe(value):
-    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")):
+    if isinstance(value, str) and value.lstrip().startswith(
+        ("=", "+", "-", "@", "＝", "＋", "－", "＠")
+    ):
         return "'" + value
     return value
 
@@ -149,7 +184,10 @@ def export_csv(rows):
     writer = csv.writer(buf)
     writer.writerow(FIELDS)
     for r in rows:
-        data = vars(r) | {"counted_month": r.counted_month, "budget": r.custom_budget or BUDGET.get(r.category, "")}
+        data = vars(r) | {
+            "counted_month": r.counted_month,
+            "budget": r.custom_budget or BUDGET.get(r.category, ""),
+        }
         writer.writerow(safe(data[k]) for k in FIELDS)
     return buf.getvalue().encode("utf-8-sig")
 
@@ -157,12 +195,18 @@ def export_csv(rows):
 def export_legacy(rows):
     months, groups = {}, {}
     for r in rows:
-        item = dict(id=r.id, d=r.date, n=r.description, a=r.amount_krw, c=r.category,
-                    k="지출" if r.amount_krw < 0 else "수입" if r.type == "income" else "입금",
-                    m=r.memo, x=r.event_date)
+        item = dict(
+            id=r.id,
+            d=r.date,
+            n=r.description,
+            a=r.amount_krw,
+            c=r.category,
+            k="지출" if r.amount_krw < 0 else "수입" if r.type == "income" else "입금",
+            m=r.memo,
+            x=r.event_date,
+        )
         if r.group_id:
             item["p"] = r.group_id
             groups[r.group_id] = {"n": r.group_name, "d": r.group_date}
         months.setdefault(r.date[:7], []).append(item)
     return {"months": months, "groups": groups}
-
