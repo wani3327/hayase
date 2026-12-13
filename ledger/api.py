@@ -15,7 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import classify, files, store
 from .grouping import candidates, decide, reconcile
-from .model import EXPENSE, REFUND, Kind, category_map
+from .model import Kind, category_map
 
 ROOT = Path(__file__).resolve().parents[1]
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
