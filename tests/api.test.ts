@@ -1,0 +1,133 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { handle } from "../src/server/api";
+import { load, save } from "../src/server/store";
+import type { Snapshot } from "../src/ledger/model";
+
+const example = readFileSync("examples/synthetic.csv");
+function upload(raw = example, revision = 0, mode = "local") {
+  return { content: raw.toString("base64"), mode, revision };
+}
+function request(path: string, body?: object, headers: Record<string, string> = {}) {
+  const req = new Request("http://localhost:8734/api/" + path, {
+    method: body ? "POST" : "GET",
+    headers: { Host: "localhost:8734", "Content-Type": "application/json", "X-Hayase": "1", ...headers },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return handle(req, path.split("?")[0].split("/"));
+}
+async function json(path: string, body?: object) {
+  const response = await request(path, body);
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+describe("Hayase API and SQLite", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "hayase-test-"));
+    vi.stubEnv("HAYASE_DIR", dir);
+    vi.stubEnv("DEEPSEEK_API_KEY", "");
+    vi.stubEnv("HAYASE_HOST", "");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("previews, reviews, persists decisions, exports and deduplicates", async () => {
+    const preview = await json("personal/preview", upload());
+    expect(preview.count).toBe(12);
+    expect((await json("personal")).rows).toHaveLength(0);
+    let data: Snapshot = await json("personal/import", upload());
+    expect((await request("personal/export/csv")).status).toBe(400);
+    const questions = data.rows.filter((r) => !r.confirmed);
+    expect(questions).toHaveLength(4);
+    for (const [i, row] of questions.entries()) {
+      let answer: object;
+      if (i < 2) {
+        const options = await json("personal/options/" + row.id);
+        expect(options[0].remaining).toBe(54000 - 18000 * i);
+        answer = { type: "refund_or_settlement", link: options[0].id };
+      } else answer = i === 2 ? { type: "expense", category: "기타" } : { type: "excluded" };
+      data = await json("personal/answer/" + row.id, { ...answer, revision: data.revision });
+      const refreshed: Snapshot = await json("personal");
+      expect(refreshed.rows.filter((r) => !r.confirmed)).toHaveLength(3 - i);
+    }
+    expect(
+      (await request("personal/answer/" + questions[0].id, { type: "excluded", revision: 1 })).status,
+    ).toBe(409);
+    expect(data.rows.filter((r) => r.net === 18000)).toHaveLength(3);
+    const legacy = await json("personal/export/json");
+    expect(Object.keys(legacy.groups)).toHaveLength(3);
+    const output = await request("personal/export/csv");
+    expect(output.headers.get("content-disposition")).toContain("hayase-personal.csv");
+    expect([...new Uint8Array(await output.arrayBuffer()).slice(0, 3)]).toEqual([239, 187, 191]);
+    const same = await json("personal/import", upload(example, data.revision));
+    expect(same.rows).toEqual(data.rows);
+    expect(same.revision).toBe(data.revision);
+  });
+
+  it("isolates the sample and prior history from the network and recognizes overlapping imports", async () => {
+    const fixture: Snapshot = await json("sample/start", {});
+    expect(fixture.rows).toHaveLength(12);
+    expect((await json("personal")).rows).toEqual([]);
+    const historical = Buffer.from(
+      "date,counted_month,amount_krw,type,category,budget,description,memo,group_name,group_date,group_id\n2026-05-28,2026-05,-4500,expense,카페·간식,식비·카페,유리창 커피,,,,",
+    );
+    const initial: Snapshot = await json("personal/import", upload(historical, 0, "history"));
+    expect(initial.rows).toHaveLength(1);
+    expect(initial.rows[0].confirmed).toBe(true);
+    expect((await json("personal/import", upload(example, 1))).rows).toHaveLength(12);
+    expect((await request("personal/import", upload(historical, 2, "history"))).status).toBe(400);
+  });
+
+  it("rejects malformed inputs and missing keys before committing", async () => {
+    for (const body of [
+      upload(example, 0, "deepseek"),
+      upload(Buffer.concat([example, Buffer.from("invalid\n")])),
+      { content: "***" },
+      { ...upload(), mapping: { date: "날짜", amount_krw: "날짜" } },
+    ]) {
+      expect((await request("personal/import", body)).status).toBe(400);
+    }
+    expect(load("personal").revision).toBe(0);
+  });
+
+  it("uses a host allowlist and rejects cross-site reads and unmarked writes", async () => {
+    expect((await request("personal", undefined, { Host: "bad.example" })).status).toBe(403);
+    expect((await request("sample/start", {}, { "X-Hayase": "" })).status).toBe(403);
+    expect((await request("personal", undefined, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    vi.stubEnv("HAYASE_HOST", "private.example");
+    const res = await request("personal", undefined, { Host: "private.example" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("retains data from the previous SQLite schema and rejects stale concurrent writes", () => {
+    const db = new DatabaseSync(join(dir, "ledger.sqlite3"));
+    db.exec("CREATE TABLE books(name TEXT PRIMARY KEY, rev INTEGER, payload TEXT)");
+    const original = [
+      {
+        id: "a",
+        date: "2026-02-02",
+        amount_krw: -5200,
+        description: "식당",
+        category: "식비",
+        type: "expense",
+        source: "user",
+      },
+    ];
+    db.prepare("insert into books values ('personal',5,?)").run(JSON.stringify(original));
+    db.close();
+    const snapshot = load("personal");
+    expect(snapshot.rows[0]).toMatchObject(original[0]);
+    expect(save("personal", snapshot.revision, snapshot.rows)).toBe(6);
+    expect(() => save("personal", 5, [])).toThrow("다른 창");
+    expect(() => save("personal", 0, [])).toThrow("다른 창");
+    expect(load("personal").rows).toEqual(snapshot.rows);
+  });
+});

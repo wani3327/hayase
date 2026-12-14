@@ -1,25 +1,31 @@
 # Hayase
 
-뱅크샐러드 CSV를 읽어 가계부 행으로 바꾸는 개인용 로컬 웹앱입니다. 지출과 환불을 따로 남기고, 원래 결제와 묶어 순지출을 계산합니다.
+뱅크샐러드 CSV를 읽어 가계부 행으로 바꾸는 개인 서버용 웹앱입니다. 지출과 환불을 따로 남기고, 원래 결제와 묶어 순지출을 계산합니다.
 
 예를 들어 54,000원을 먼저 결제하고 두 사람에게 18,000원씩 받았다면, 세 거래가 한 묶음에 남고 내 지출은 **18,000원**으로 집계됩니다. 결제한 달과 정산받은 달이 달라도 원결제 기준으로 계산합니다.
 
 ## 실행
 
-Python 3.11 이상을 사용하세요. macOS 또는 Linux에서 다음 명령을 실행합니다.
+**Node.js 24 LTS**와 npm을 사용합니다. Next.js에서 화면과 서버 API를 함께 실행하며 Node의 내장 SQLite 모듈에 저장합니다. Zod는 CSV를 읽어 만든 거래, DeepSeek 응답, API 입력, 저장된 거래의 형식을 검사합니다.
 
 ```bash
 git clone https://github.com/wani3327/hayase.git
 cd hayase
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m uvicorn ledger.api:app --host 127.0.0.1 --port 8734
+npm ci
+npm run build
+npm start
 ```
 
-Windows PowerShell에서는 가상 환경을 `py -3 -m venv .venv`로 생성하고 `.\.venv\Scripts\Activate.ps1`로 활성화하세요.
-
 [localhost:8734](http://localhost:8734)에서 **예시로 시작하기**를 누르면 키 없이 합성 거래 12건을 확인할 수 있습니다. 예시와 내 가계부는 분리되어 있습니다. 예시의 정산 두 건을 각각 식당 결제에 연결해 보세요. 질문을 뒤로 넘기거나 브라우저를 닫아도 미확정 상태가 남습니다.
+
+## 개인 서버에서 사용하기
+
+기본 주소는 `127.0.0.1:8734`입니다. 로그인 기능이 없는 단일 사용자 앱입니다. 서버 외부에 앱 포트를 직접 공개하면 거래 내역이 노출되고 다른 사람이 연결된 API를 사용할 수 있습니다.
+
+- **SSH로 접속할 때**는 개인 컴퓨터에서 `ssh -N -L 8734:127.0.0.1:8734 user@server`를 실행한 후 같은 컴퓨터에서 [localhost:8734](http://localhost:8734)를 엽니다. 계정과 서버 이름은 사용하는 값으로 바꾸세요.
+- **리버스 프록시를 사용할 때**는 HTTPS와 사용자 인증을 프록시에서 처리하고 `127.0.0.1:8734`로 전달하세요. 프록시가 브라우저의 Host를 전달한다면 `HAYASE_HOST`에 호스트명 하나를 포트와 프로토콜 없이 지정하세요. 이 설정은 허용할 호스트명을 추가합니다. 사용자 인증은 별도로 필요합니다. 5MB 파일을 처리하려면 JSON 인코딩을 고려해 요청 크기 한도를 8MB 이상으로 두세요.
+- **환경변수**는 서버 환경 또는 `.env.local`에서 설정합니다. [예시](.env.example)를 참고하세요. 서비스 관리자로 실행한다면 작업 디렉터리를 저장소 루트로 지정하고 `HAYASE_DIR`에는 서비스 계정이 쓸 수 있는 영구 디렉터리를 지정하세요.
+- **기존 Python 버전에서 업데이트할 때**는 앱을 중지하고 데이터 폴더를 백업하세요. 기존 `ledger.sqlite3` 파일과 `books` 테이블을 그대로 사용합니다. `HAYASE_DIR`의 값 또는 기본 `data/` 위치를 유지하고 `git pull --ff-only`, `npm ci`, `npm run build`, `npm start` 순서로 실행하세요. 기존 DB를 사용한다면 MD를 다시 가져올 필요가 없습니다.
 
 ## 내 파일로 시작하기
 
@@ -48,7 +54,7 @@ Windows PowerShell에서는 가상 환경을 `py -3 -m venv .venv`로 생성하�
 ```bash
 read -rsp "DeepSeek API key " DEEPSEEK_API_KEY
 export DEEPSEEK_API_KEY
-python -m uvicorn ledger.api:app --host 127.0.0.1 --port 8734
+npm start
 ```
 
 - [DeepSeek Chat API](https://api-docs.deepseek.com/)의 `deepseek-flash` 모델을 사용합니다. `DEEPSEEK_MODEL`로 변경할 수 있습니다. [JSON 출력](https://api-docs.deepseek.com/guides/json_mode)을 지원해야 합니다.
@@ -73,21 +79,23 @@ date,counted_month,amount_krw,type,category,budget,description,memo,group_name,g
 
 종류는 `expense`, `refund_or_settlement`, `income`, `excluded`입니다. JSON의 `months`에는 결제 월별 거래 배열이, `groups`에는 묶음별 이름과 집계일이 들어 있습니다. 기존 HTML의 거래 키 `id,d,n,a,c,k,m,x,p`를 사용합니다. 기존 앱의 원격 DB에 쓰지는 않습니다. 원본에 개별 행사 날짜 없이 집계 월만 있는 경우 그 달 1일을 대신 사용합니다. 예산 목표 관리 기능은 포함하지 않습니다.
 
-데이터와 답변은 실행 디렉터리의 `data/ledger.sqlite3`에 평문으로 저장합니다. `HAYASE_DIR`로 보관 위치를 바꿀 수 있습니다. 백업할 때는 앱을 중지하고 해당 폴더를 복사하세요. 로그인 기능이 없는 1인용 앱이므로 로컬에서만 실행하세요. Git에는 개인 원본·내보내기·DB·키를 올리지 마세요.
+데이터와 답변은 실행 디렉터리의 `data/ledger.sqlite3`에 평문으로 저장합니다. `HAYASE_DIR`로 보관 위치를 바꿀 수 있습니다. 백업할 때는 앱을 중지하고 해당 폴더를 복사하세요. Git에는 개인 원본·내보내기·DB·키를 올리지 마세요.
 
 ### 개발과 검증
 
 ```bash
-python -m unittest discover -v
+npm run typecheck
+npm test
+npm run build
 ```
 
-테스트는 가상 거래와 모의 DeepSeek 응답을 사용합니다. 실제 API 요금이 발생하지 않습니다.
+개발 서버는 `npm run dev`로 시작합니다. Vitest 테스트는 임시 SQLite 파일과 가상 거래, 모의 DeepSeek 응답을 사용합니다. 실제 API 요금이 발생하지 않습니다.
 
-| 파일 | 역할 |
+| 위치 | 역할 |
 | --- | --- |
-| `ledger/files.py` | 입력 정규화, 기존 가계부 복원과 내보내기 |
-| `ledger/classify.py` | 외부 모델 요청, 응답 검증, 로컬 분류 |
-| `ledger/grouping.py` | 연결 후보와 잔여 금액 계산, 사용자 결정 |
-| `ledger/store.py`, `ledger/api.py` | SQLite 저장, 동시 수정 방지, FastAPI |
-| `web/` | 파일 미리보기, 질문 순환, 묶음 편집 |
-
+| `src/ledger/model.ts` | 거래 스키마, 예산 매핑, 공유 타입 |
+| `src/ledger/files.ts` | 입력 정규화, 기존 가계부 복원, 중복 검사, 내보내기 |
+| `src/ledger/classify.ts` | 외부 모델 요청, 응답 검증, 로컬 분류 |
+| `src/ledger/grouping.ts` | 연결 후보와 잔여 금액 계산, 사용자 결정 |
+| `src/server/` | SQLite 저장, 동시 수정 방지, API 처리 |
+| `src/app/`, `src/components/` | Next.js 라우팅, 파일 미리보기, 질문 순환, 묶음 편집 |
