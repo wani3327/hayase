@@ -18,7 +18,7 @@ export function errorText(e: unknown) {
   return e instanceof Error ? e.message : "처리하지 못했습니다. 서버 상태를 확인하세요.";
 }
 export async function api<T>(book: Book, path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch("/api/" + book + path, {
+  const response = await fetch("/hayase/api/" + book + path, {
     signal,
     cache: "no-store",
     ...(body

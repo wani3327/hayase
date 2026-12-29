@@ -1,6 +1,6 @@
 export function Brand() {
   return (
-    <a className="brand" href="/">
+    <a className="brand" href="/hayase/">
       <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
         <rect width="32" height="32" rx="10" fill="#5545da" />
         <path

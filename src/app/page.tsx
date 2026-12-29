@@ -68,7 +68,7 @@ export default function Page() {
                 </button>
               ) : (
                 ["csv", "json"].map((ext) => (
-                  <a key={ext} className="btn" href={"/api/" + book + "/export/" + ext}>
+                  <a key={ext} className="btn" href={"/hayase/api/" + book + "/export/" + ext}>
                     {ext.toUpperCase()} ↓
                   </a>
                 ))

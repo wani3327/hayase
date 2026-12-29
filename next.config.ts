@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
+  assetPrefix: "/hayase",
+  skipTrailingSlashRedirect: true,
   poweredByHeader: false,
   serverExternalPackages: ["exceljs"],
   devIndicators: false,
