@@ -85,7 +85,7 @@ export default function Page() {
                 </button>
               ) : (
                 <button className="primary" onClick={open}>
-                  CSV 가져오기
+                  파일 가져오기
                 </button>
               )}
             </div>
@@ -108,7 +108,7 @@ export default function Page() {
       </main>
       <input
         type="file"
-        accept=".csv,.tsv,.md,.txt"
+        accept=".xlsx,.csv,.tsv,.md,.txt"
         ref={picker}
         id="file"
         hidden

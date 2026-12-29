@@ -110,6 +110,7 @@ export const uploadSchema = z.strictObject({
   mapping: z
     .partialRecord(z.enum(Object.keys(columns) as (keyof typeof columns)[]), z.string())
     .default({}),
+  sheet: z.string().optional(),
   signs: z.enum(["auto", "signed", "absolute"]).default("auto"),
   mode: z.enum(["local", "deepseek", "history"]).default("local"),
   revision: z.int().nonnegative().default(0),
@@ -134,5 +135,12 @@ export type Snapshot = {
   model: string;
   notice: string;
 };
-export type Preview = { header: string[]; count: number; example: Row[]; error?: string };
+export type Preview = {
+  sheets?: string[];
+  sheet?: string;
+  header: string[];
+  count: number;
+  example: Row[];
+  error?: string;
+};
 export type Candidate = { id: string; remaining: number; score: number; reason: string; strong: boolean };

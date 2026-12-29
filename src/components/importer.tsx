@@ -124,6 +124,21 @@ export function Importer({
         </div>
         {mode !== "history" && (
           <>
+            {preview?.sheets && preview.sheets.length > 1 && (
+              <label>
+                시트
+                <select
+                  aria-label="시트"
+                  disabled={sending}
+                  value={upload.sheet ?? preview.sheet}
+                  onChange={(e) => update({ sheet: e.target.value, mapping: {} })}
+                >
+                  {preview.sheets.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               금액 표시 방식
               <select

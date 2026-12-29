@@ -19,6 +19,7 @@ import {
 import { bankTable, exportCsv, exportLegacy, freshRows, parseBank, parseHistory } from "../ledger/files";
 import { deepseek, local, model } from "../ledger/classify";
 import { candidates, decide, groupTotals, reconcile } from "../ledger/grouping";
+import { inputTable } from "../ledger/workbook";
 import { load, save, checkRevision } from "./store";
 
 function snapshot(revision: number, rows: Row[], notice = ""): Snapshot {
@@ -38,17 +39,18 @@ function snapshot(revision: number, rows: Row[], notice = ""): Snapshot {
     })),
   };
 }
-function preview(upload: Upload, raw: Buffer): Preview {
+async function preview(upload: Upload, raw: Buffer): Promise<Preview> {
   if (upload.mode === "history") {
     const rows = parseHistory(raw);
     return { header: [], count: rows.length, example: rows.slice(0, 3) };
   }
-  const table = bankTable(raw);
+  const { table, meta } = await inputTable(raw, upload);
   try {
     const rows = parseBank(table, upload.mapping, upload.signs);
-    return { header: table.header, count: rows.length, example: rows.slice(0, 3) };
+    return { ...meta, header: table.header, count: rows.length, example: rows.slice(0, 3) };
   } catch (e) {
-    if (e instanceof InputError) return { header: table.header, error: e.message, count: 0, example: [] };
+    if (e instanceof InputError)
+      return { ...meta, header: table.header, error: e.message, count: 0, example: [] };
     throw e;
   }
 }
@@ -64,7 +66,7 @@ async function importBook(upload: Upload, raw: Buffer) {
       "기존 가계부 " + restored.length + "건을 불러왔습니다.",
     );
   }
-  const incoming = parseBank(bankTable(raw), upload.mapping, upload.signs);
+  const incoming = parseBank((await inputTable(raw, upload)).table, upload.mapping, upload.signs);
   const fresh = freshRows(rows, incoming);
   if (!fresh.length) return snapshot(revision, rows, "이미 불러온 거래입니다.");
   let failed = 0;
@@ -127,7 +129,9 @@ async function dispatch(req: Request, path: string[]): Promise<Response> {
       const upload = await body(req, uploadSchema);
       const raw = Buffer.from(upload.content, "base64");
       if (raw.length > 5_000_000) throw new InputError("파일을 5MB 이하로 나눠 주세요.", 413);
-      return Response.json(action === "preview" ? preview(upload, raw) : await importBook(upload, raw));
+      return Response.json(
+        action === "preview" ? await preview(upload, raw) : await importBook(upload, raw),
+      );
     }
     if (action === "answer" && param) {
       const answer = await body(req, answerSchema);

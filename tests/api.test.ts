@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -129,5 +130,39 @@ describe("Hayase API and SQLite", () => {
     expect(() => save("personal", 5, [])).toThrow("다른 창");
     expect(() => save("personal", 0, [])).toThrow("다른 창");
     expect(load("personal").rows).toEqual(snapshot.rows);
+  });
+
+  it("selects a ledger sheet, parses Excel times and deduplicates against CSV", async () => {
+    const book = new ExcelJS.Workbook();
+    book.addWorksheet("안내").addRow(["설명"]);
+    const sheet = book.addWorksheet("가계부");
+    sheet.addRow(["거래 내역"]);
+    sheet.addRow(["날짜", "시간", "타입", "대분류", "소분류", "내용", "금액", "화폐", "결제수단", "메모"]);
+    sheet.addRow([
+      new Date("2026-05-27T00:00:00Z"),
+      9 / 24,
+      "수입",
+      "수입",
+      "급여",
+      "월급",
+      2500000,
+      "KRW",
+      "급여통장",
+    ]);
+    sheet.getCell("B3").numFmt = "hh:mm:ss";
+    const other = book.addWorksheet("다른 달");
+    other.addRow(["날짜", "내용", "금액", "시간"]);
+    other.addRow([46023, "가게", -3000, 0.5]);
+    const body = upload(Buffer.from(await book.xlsx.writeBuffer()));
+    const preview = await json("personal/preview", body);
+    expect(preview.sheet).toBe("가계부");
+    expect(preview.example[0]).toMatchObject({ time: "09:00:00", date: "2026-05-27", amount_krw: 2500000 });
+    const second = await json("personal/preview", { ...body, sheet: "다른 달" });
+    expect(second.example[0]).toMatchObject({ time: "12:00:00", description: "가게" });
+    await json("personal/import", body);
+    expect((await json("personal/import", upload(example, 1))).rows).toHaveLength(12);
+  });
+  it("rejects unreadable workbooks", async () => {
+    expect((await request("personal/import", upload(Buffer.from("PKbad")))).status).toBe(400);
   });
 });

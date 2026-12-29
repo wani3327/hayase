@@ -166,7 +166,7 @@ export function Desk({
               ))
             ) : (
               <div className="empty">
-                {state.rows.length ? "검색 결과 없음" : "거래 없음 · CSV를 여기에 놓으세요"}
+                {state.rows.length ? "검색 결과 없음" : "거래 없음 · 파일을 여기에 놓으세요"}
               </div>
             )}
           </div>
