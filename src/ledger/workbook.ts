@@ -5,9 +5,14 @@ import { columns, InputError, type Upload } from "./model";
 function value(cell: ExcelJS.Cell, field: string, epoch1904: boolean): string {
   // Excel stores dates as day numbers and times as fractions of a day.
   // Use UTC throughout so the server's time zone cannot move a transaction.
+  // ExcelJS throws when reading .text on a merged cell with a blank master.
+  cell = cell.master;
+  if (cell.value == null) return "";
   const v = cell.type === ExcelJS.ValueType.Formula ? cell.result : cell.value;
   if (cell.type === ExcelJS.ValueType.Formula && v == null)
     throw new InputError(cell.address + " 수식의 계산 결과가 없습니다. 값으로 저장한 뒤 다시 시도하세요.");
+  if (v instanceof Date && !Number.isFinite(v.getTime()))
+    throw new InputError(cell.address + " 셀의 날짜를 읽을 수 없습니다. 값과 표시 형식을 확인하세요.");
   if (v instanceof Date)
     return field === "time" ? v.toISOString().slice(11, 19) : v.toISOString().slice(0, 10);
   if (typeof v === "number") {
@@ -17,7 +22,7 @@ function value(cell: ExcelJS.Cell, field: string, epoch1904: boolean): string {
       return new Date(Math.round(v * 86400) * 1000).toISOString().slice(11, 19);
     return String(v);
   }
-  return cell.text.trim();
+  return String(cell.text ?? "").trim();
 }
 
 function findHeader(sheet: ExcelJS.Worksheet) {
@@ -26,7 +31,9 @@ function findHeader(sheet: ExcelJS.Worksheet) {
   for (let i = 1; i <= Math.min(sheet.rowCount, 50); i++) {
     const labels = new Set<string>();
     sheet.getRow(i).eachCell((c) => {
-      if (c.text.trim()) labels.add(c.text.trim());
+      if (c.type === ExcelJS.ValueType.Merge || c.value == null) return;
+      const label = String(c.text ?? "").trim();
+      if (label) labels.add(label);
     });
     if (labels.size < 3) continue;
     const matches = Object.values(columns).filter((label) => labels.has(label)).length;
@@ -59,7 +66,8 @@ export async function inputTable(raw: Buffer, upload: Upload) {
     header: string[] = [];
   if (best)
     sheet.getRow(best).eachCell((c, i) => {
-      const label = c.text.trim();
+      if (c.type === ExcelJS.ValueType.Merge || c.value == null) return;
+      const label = String(c.text ?? "").trim();
       if (label) {
         indexes.push(i);
         header.push(label);

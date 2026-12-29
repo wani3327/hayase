@@ -153,6 +153,24 @@ export async function handle(req: Request, path: string[]) {
       throw new InputError("허용되지 않은 요청입니다.", 403);
     response = await dispatch(req, path);
   } catch (e) {
+    if (!(e instanceof InputError) && path[1] === "preview") {
+      // Keep transaction values, file names and exception messages out of logs.
+      const kind = e instanceof TypeError ? "type" : e instanceof RangeError ? "range" : "other";
+      const frames =
+        e instanceof Error
+          ? e.stack
+              ?.split("\n")
+              .filter((line) => /^\s+at /.test(line))
+              .map((line) => line.match(/:(\d+:\d+)\)?$/)?.[1])
+              .filter(Boolean)
+              .slice(0, 5)
+          : [];
+      console.error("Hayase preview failed", kind, frames);
+      return Response.json(
+        { detail: "미리보기 중 오류가 발생했습니다. 거래는 저장되지 않았습니다." },
+        { status: 500, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
     const error =
       e instanceof InputError
         ? e

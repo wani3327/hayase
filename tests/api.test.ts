@@ -162,6 +162,57 @@ describe("Hayase API and SQLite", () => {
     await json("personal/import", body);
     expect((await json("personal/import", upload(example, 1))).rows).toHaveLength(12);
   });
+  it.each(["local", "deepseek"])("keeps zero amounts through %s import without a key", async (mode) => {
+    const book = new ExcelJS.Workbook();
+    const sheet = book.addWorksheet("가계부");
+    sheet.addRow(["날짜", "내용", "금액", "타입"]);
+    sheet.getRow(764).values = [46023, "무료", 0, "지출"];
+    const body = upload(Buffer.from(await book.xlsx.writeBuffer()), 0, mode);
+    const preview = await json("personal/preview", body);
+    expect(preview.example[0].amount_krw).toBe(0);
+    const saved = await json("personal/import", body);
+    expect(saved.rows).toHaveLength(1);
+    const state = await json("personal");
+    expect(state.rows[0]).toMatchObject({
+      amount_krw: 0,
+      description: "무료",
+      type: "excluded",
+      confirmed: true,
+    });
+    const csv = Buffer.from("날짜,내용,금액,타입\n2026-01-01,무료,0,지출");
+    const again = await json("personal/import", upload(csv, state.revision, mode));
+    expect(again.rows).toHaveLength(1);
+  });
+
+  it("handles empty merged cells in other sheets, headers and transaction rows", async () => {
+    const book = new ExcelJS.Workbook();
+    book.addWorksheet("안내").mergeCells("B2:D2");
+    const sheet = book.addWorksheet("가계부");
+    sheet.addRow(["날짜", "내용", "금액", "메모"]);
+    sheet.mergeCells("D1:E1");
+    sheet.addRow([46023, "가게", -3000]);
+    sheet.mergeCells("D2:E2");
+    sheet.mergeCells("A3:E3");
+    sheet.addRow([46024, "식당", -5000, "점심"]);
+    sheet.mergeCells("D4:E4");
+    const preview = await json("personal/preview", upload(Buffer.from(await book.xlsx.writeBuffer())));
+    expect(preview.header).toEqual(["날짜", "내용", "금액", "메모"]);
+    expect(preview.count).toBe(2);
+    expect(preview.example.map((r: { memo: string }) => r.memo)).toEqual(["", "점심"]);
+  });
+
+  it("reports the cell for out-of-range Excel dates", async () => {
+    const book = new ExcelJS.Workbook();
+    const sheet = book.addWorksheet("가계부");
+    sheet.addRow(["날짜", "내용", "금액"]);
+    sheet.addRow([46023, "가게", 1234567890]);
+    sheet.getCell("C2").numFmt = "yyyy-mm-dd";
+    const body = upload(Buffer.from(await book.xlsx.writeBuffer()));
+    const res = await request("personal/preview", body);
+    expect(res.status).toBe(400);
+    expect((await res.json()).detail).toContain("C2");
+  });
+
   it("rejects unreadable workbooks", async () => {
     expect((await request("personal/import", upload(Buffer.from("PKbad")))).status).toBe(400);
   });

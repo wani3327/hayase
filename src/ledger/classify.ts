@@ -29,8 +29,16 @@ function uncertain(r: Row) {
     ? "어떤 지출인가요? 자산 이동이라면 제외를 선택하세요."
     : "어떤 입금인가요? 수입, 환불·정산, 제외 중 골라 주세요.";
 }
+function needsClassification(row: Row) {
+  if (row.amount_krw !== 0) return true;
+  row.type = "excluded";
+  row.category = "제외";
+  return false;
+}
+
 export function local(rows: Row[]) {
   for (const r of rows) {
+    if (!needsClassification(r)) continue;
     const text = [r.description, r.minor, r.major].join(" ");
     if (r.amount_krw > 0) {
       if (refundWords.test(text + r.memo + r.raw_type) || r.raw_type === "지출") {
@@ -150,6 +158,8 @@ export function applyBatch(batch: Row[], results: unknown[]) {
 }
 
 export async function deepseek(rows: Row[], send: typeof fetch = fetch) {
+  rows = rows.filter(needsClassification);
+  if (!rows.length) return 0;
   const key = process.env.DEEPSEEK_API_KEY;
   if (!key) throw new InputError("서버에서 DEEPSEEK_API_KEY를 설정한 뒤 다시 실행하세요.");
   let failed = 0;

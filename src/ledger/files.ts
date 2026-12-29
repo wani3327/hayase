@@ -62,8 +62,8 @@ function won(input: string) {
   if (!/^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.0+)?$/.test(s))
     throw new InputError("금액은 정수 원 단위여야 합니다.");
   const number = Number(s.replaceAll(",", ""));
-  if (!number || Math.abs(number) > 1e13) throw new InputError("금액이 0이거나 너무 큽니다.");
-  return number;
+  if (Math.abs(number) > 1e13) throw new InputError("금액이 너무 큽니다.");
+  return number === 0 ? 0 : number;
 }
 
 // Keep Python's json.dumps(..., ensure_ascii=False) separators. Existing IDs are
@@ -137,7 +137,7 @@ export function parseBank(
     signs === "signed" || (signs === "auto" && rows.some((r) => expense(r) && r.amount_krw < 0));
   const id = identifiers();
   return rows.map((r) => {
-    if (!signed && expense(r)) r.amount_krw = -Math.abs(r.amount_krw);
+    if (!signed && expense(r) && r.amount_krw !== 0) r.amount_krw = -Math.abs(r.amount_krw);
     if (["환불", "취소", "환급", "결제취소"].includes(r.raw_type)) r.amount_krw = Math.abs(r.amount_krw);
     return RowSchema.parse({ ...r, id: id([r.date, r.time, r.description, r.amount_krw, r.method]) });
   });
@@ -244,7 +244,7 @@ export function exportLegacy(rows: Row[]) {
       n: r.description,
       a: r.amount_krw,
       c: r.category,
-      k: r.amount_krw < 0 ? "지출" : r.type === "income" ? "수입" : "입금",
+      k: r.amount_krw === 0 ? "제외" : r.amount_krw < 0 ? "지출" : r.type === "income" ? "수입" : "입금",
       m: r.memo,
       x: r.event_date,
       ...(r.group_id ? { p: r.group_id } : {}),

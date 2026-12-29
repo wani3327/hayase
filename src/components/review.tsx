@@ -36,7 +36,12 @@ export function Review({
   const [more, setMore] = useState(false);
   const [error, setError] = useState("");
   const index = new Map(state.rows.map((x) => [x.id, x]));
-  const tabs: Kind[] = row.amount_krw < 0 ? ["expense", "excluded"] : [refund, "income", "excluded"];
+  const tabs: Kind[] =
+    row.amount_krw === 0
+      ? ["excluded"]
+      : row.amount_krw < 0
+        ? ["expense", "excluded"]
+        : [refund, "income", "excluded"];
   const showCategory = type === refund || type === "expense";
   const activeLink = type === refund ? link : "";
   useEffect(() => {

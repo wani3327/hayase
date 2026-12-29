@@ -40,7 +40,7 @@ const optionalDate = z.union([z.iso.date(), z.literal("")]).default("");
 export const RowSchema = z.strictObject({
   id: z.string().min(1),
   date: z.iso.date(),
-  amount_krw: z.int().refine((n) => n !== 0),
+  amount_krw: z.int(),
   description: z.string(),
   memo: text,
   time: text,
