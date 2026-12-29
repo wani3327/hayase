@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Book, Snapshot } from "../ledger/model";
 import { api, errorText } from "../components/shared";
-import { Brand, Welcome } from "../components/welcome";
+import { Brand } from "../components/brand";
 import { Desk } from "../components/desk";
 import { Importer } from "../components/importer";
 
@@ -60,10 +60,9 @@ export default function Page() {
       <header>
         <div className="bar wrap">
           <Brand />
-          <span className="muted local">개인 서버에 저장</span>
-          {data && data.rows.length > 0 && (
+          {data && (
             <div id="actions">
-              {data.rows.some((r) => !r.confirmed) ? (
+              {!data.rows.length ? null : data.rows.some((r) => !r.confirmed) ? (
                 <button disabled title="미확정 거래를 먼저 확인하세요">
                   내보내기
                 </button>
@@ -86,20 +85,25 @@ export default function Page() {
                 </button>
               ) : (
                 <button className="primary" onClick={open}>
-                  + 가져오기
+                  CSV 가져오기
                 </button>
               )}
             </div>
           )}
         </div>
       </header>
-      <main className="wrap">
+      <main
+        className="wrap"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (data && book === "personal" && !file) choose(e.dataTransfer.files[0]);
+        }}
+      >
         {!data ? (
           <div className="empty">{failure || "가계부를 여는 중…"}</div>
-        ) : data.rows.length ? (
-          <Desk key={importCount} state={data} book={book} update={update} notify={notify} />
         ) : (
-          <Welcome open={open} choose={choose} />
+          <Desk key={importCount} state={data} book={book} update={update} notify={notify} />
         )}
       </main>
       <input

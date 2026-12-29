@@ -165,12 +165,14 @@ export function Desk({
                 </button>
               ))
             ) : (
-              <div className="empty">표시할 거래가 없어요.</div>
+              <div className="empty">
+                {state.rows.length ? "검색 결과 없음" : "거래 없음 · CSV를 여기에 놓으세요"}
+              </div>
             )}
           </div>
         </section>
-        <aside id="review" className="panel">
-          {focus ? (
+        {focus && (
+          <aside id="review" className="panel">
             <Review
               key={focus.id + ":" + state.revision}
               row={focus}
@@ -181,18 +183,8 @@ export function Desk({
               save={save}
               busy={busy}
             />
-          ) : (
-            <div className="empty">
-              <span className="check">✓</span>
-              <h2>정리를 마쳤어요</h2>
-              <p>
-                거래를 선택해 수정하거나
-                <br />
-                가계부를 내려받으세요.
-              </p>
-            </div>
-          )}
-        </aside>
+          </aside>
+        )}
       </div>
     </section>
   );
