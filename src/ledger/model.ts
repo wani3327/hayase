@@ -143,4 +143,11 @@ export type Preview = {
   example: Row[];
   error?: string;
 };
-export type Candidate = { id: string; remaining: number; score: number; reason: string; strong: boolean };
+export type Candidate = {
+  id: string;
+  remaining: number;
+  supported: boolean;
+  score: number;
+  reason: string;
+  strong: boolean;
+};

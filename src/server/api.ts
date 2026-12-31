@@ -17,7 +17,8 @@ import {
   type Upload,
 } from "../ledger/model";
 import { bankTable, exportCsv, exportLegacy, freshRows, parseBank, parseHistory } from "../ledger/files";
-import { deepseek, local, model } from "../ledger/classify";
+import { infer } from "../ledger/inference";
+import { local, model } from "../ledger/classify";
 import { candidates, decide, groupTotals, reconcile } from "../ledger/grouping";
 import { inputTable } from "../ledger/workbook";
 import { load, save, checkRevision } from "./store";
@@ -69,13 +70,17 @@ async function importBook(upload: Upload, raw: Buffer) {
   const incoming = parseBank((await inputTable(raw, upload)).table, upload.mapping, upload.signs);
   const fresh = freshRows(rows, incoming);
   if (!fresh.length) return snapshot(revision, rows, "이미 불러온 거래입니다.");
-  let failed = 0;
-  if (upload.mode === "deepseek") failed = await deepseek(fresh);
-  else local(fresh);
   const all = rows.concat(fresh);
-  reconcile(all, fresh);
   let notice = "새 거래 " + fresh.length + "건 · 중복 " + (incoming.length - fresh.length) + "건";
-  if (failed) notice += " · AI 요청 실패 " + failed + "건은 직접 확인해 주세요.";
+  if (upload.mode === "deepseek") {
+    const { failed, reviewed, reviewFailed } = await infer(rows, fresh);
+    if (reviewed) notice += " · AI 재검토 확정 " + reviewed + "건";
+    if (failed + reviewFailed)
+      notice += " · AI 요청 실패 " + (failed + reviewFailed) + "건은 직접 확인해 주세요.";
+  } else {
+    local(fresh);
+    reconcile(all, fresh);
+  }
   return snapshot(save("personal", revision, all), all, notice);
 }
 

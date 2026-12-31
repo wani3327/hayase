@@ -103,7 +103,7 @@ export default function Page() {
         {!data ? (
           <div className="empty">{failure || "가계부를 여는 중…"}</div>
         ) : (
-          <Desk key={importCount} state={data} book={book} update={update} notify={notify} />
+          <Desk key={importCount} state={data} book={book} update={update} />
         )}
       </main>
       <input

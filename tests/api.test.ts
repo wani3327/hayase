@@ -86,6 +86,48 @@ describe("Hayase API and SQLite", () => {
     expect((await request("personal/import", upload(historical, 2, "history"))).status).toBe(400);
   });
 
+  it("commits a second-pass link only once and rolls back the entire import on access failure", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-only");
+    const csv = Buffer.from(
+      "날짜,시간,타입,대분류,내용,금액\n2026-06-01,12:00,지출,식비,산들 식당,-20000\n2026-06-01,12:30,이체,더치페이,김영수,10000\n",
+    );
+    const body = upload(csv, 0, "deepseek");
+    let denied = true;
+    const send = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const data = JSON.parse(String(init?.body));
+      const review = data.thinking.type === "enabled";
+      if (review && denied) return new Response(null, { status: 402 });
+      const inputs = JSON.parse(data.messages[1].content).rows;
+      const rows = inputs.map((item: { amount: number; id: number }) => ({
+        id: item.id,
+        type: item.amount > 0 ? "refund_or_settlement" : "expense",
+        category: "식비",
+        confidence: 0.98,
+        reason: "검증",
+        question: "",
+        ...(review ? { choice: 1 } : {}),
+      }));
+      return Response.json({
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ rows }) } }],
+      });
+    });
+    try {
+      expect((await request("personal/import", body)).status).toBe(400);
+      expect(load("personal").revision).toBe(0);
+      denied = false;
+      const data: Snapshot = await json("personal/import", body);
+      expect(data.revision).toBe(1);
+      expect(data.notice).toContain("재검토 확정 1건");
+      const stored: Snapshot = await json("personal");
+      expect(stored.rows[1].link).toBe(stored.rows[0].id);
+      expect(stored.rows.map((r) => r.net)).toEqual([10000, 10000]);
+      expect((await json("personal/import", { ...body, revision: data.revision })).revision).toBe(1);
+      expect(send).toHaveBeenCalledTimes(4);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it("rejects malformed inputs and missing keys before committing", async () => {
     for (const body of [
       upload(example, 0, "deepseek"),
